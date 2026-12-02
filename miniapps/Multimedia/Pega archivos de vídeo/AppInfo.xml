@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<AppInfo>
+  <Summary>
+    Joins several videos into one without
+    re-encoding, so no quality is lost.
+    They must all be in the same format.
+
+    Drag the videos onto the icon, or
+    launch it to pick them.
+  </Summary>
+  <Summary xml:lang="es">
+    Une varios vídeos en uno solo sin
+    recomprimir, así que no se pierde
+    calidad. Tienen que ser del mismo
+    formato.
+
+    Arrastre los vídeos sobre el icono,
+    o láncelo para elegirlos.
+  </Summary>
+  <Summary xml:lang="gl">
+    Une varios vídeos nun só sen
+    recomprimir, así que non se perde
+    calidade. Teñen que ser do mesmo
+    formato.
+
+    Arrastre os vídeos sobre a icona,
+    ou lánceo para escollelos.
+  </Summary>
+</AppInfo>

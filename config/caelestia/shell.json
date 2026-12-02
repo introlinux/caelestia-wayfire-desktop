@@ -28,8 +28,31 @@
         }
     },
     "bar": {
+        "clock": {
+            "background": false,
+            "showDate": false,
+            "showIcon": true
+        },
+        "scrollActions": {
+            "volume": true,
+            "workspaces": true
+        },
+        "status": {
+            "showAudio": true,
+            "showBattery": true,
+            "showKbLayout": false,
+            "showLockStatus": true,
+            "showMicrophone": true
+        },
+        "tray": {
+            "background": false,
+            "compact": false,
+            "recolour": false
+        },
         "workspaces": {
-            "shown": 4,
+            "occupiedBg": false,
+            "showWindows": true,
+            "shown": 6,
             "windowIcons": [
                 {
                     "icon": "public",
@@ -72,14 +95,52 @@
         "rounding": 23,
         "thickness": 11
     },
+    "dashboard": {
+        "dragThreshold": 15
+    },
     "general": {
         "logo": "/usr/share/icons/Yaru/scalable/apps/gnome-aisleriot-symbolic.svg"
     },
     "launcher": {
-        "showOnHover": true
+        "hiddenApps": [
+            "htop",
+            "org.gnome.Loupe",
+            "display-im7.q16",
+            "libreoffice-base",
+            "libreoffice-calc",
+            "libreoffice-draw",
+            "libreoffice-impress",
+            "libreoffice-math",
+            "mc",
+            "mcedit",
+            "mpv",
+            "vim",
+            "org.gnome.Yelp",
+            "org.freedesktop.IBus.Setup",
+            "im-config",
+            "nvtop",
+            "org.gnome.tweaks",
+            "org.gnome.Settings",
+            "pcmanfm-desktop-pref",
+            "org.gnome.Sysprof",
+            "org.gnome.Logs",
+            "pcmanfm",
+            "org.gnome.Papers",
+            "gnome-language-selector",
+            "org.gnome.seahorse.Application",
+            "info",
+            "systemsettings",
+            "kdesystemsettings"
+        ],
+        "showOnHover": true,
+        "useFuzzy": {
+            "apps": false
+        }
     },
     "services": {
+        "audioIncrement": 0.05,
         "showLyrics": false,
+        "systemSounds": true,
         "weatherLocation": "Tudela"
     }
 }

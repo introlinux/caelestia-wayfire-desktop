@@ -1,0 +1,119 @@
+#!/bin/bash
+# Gira vídeos sin recodificar: con ffmpeg solo cambia la marca de orientación
+# del contenedor, así que la imagen conserva intacta su calidad original.
+# El vídeo girado sustituye al original, y solo si salió bien.
+set -u
+
+case $LANG in
+    es*) T_TITLE="Gira vídeos"
+         T_PICK="Seleccione los archivos de vídeo"
+         T_TEXT="Girar en sentido horario"
+         T_COL="Giro"
+         T_WORK="Girando los vídeos..."
+         T_FILE="Vídeo"
+         E_TOOL="Hace falta ffmpeg para girar vídeos, y no está instalado."
+         E_ERR="No se pudieron girar estos archivos, que se han dejado como estaban:"
+         E_FMT="El formato de estos archivos no guarda el giro, y girarlos obligaría a recodificarlos perdiendo calidad. Se han dejado como estaban:" ;;
+    gl*) T_TITLE="Xira vídeos"
+         T_PICK="Seleccione os ficheiros de vídeo"
+         T_TEXT="Xirar en sentido horario"
+         T_COL="Xiro"
+         T_WORK="Xirando os vídeos..."
+         T_FILE="Vídeo"
+         E_TOOL="Fai falta ffmpeg para xirar vídeos, e non está instalado."
+         E_ERR="Non se puideron xirar estes ficheiros, que se deixaron como estaban:"
+         E_FMT="O formato destes ficheiros non garda o xiro, e xiralos obrigaría a recodificalos perdendo calidade. Deixáronse como estaban:" ;;
+    *)   T_TITLE="Rotate videos"
+         T_PICK="Select the video files"
+         T_TEXT="Rotate clockwise"
+         T_COL="Rotation"
+         T_WORK="Rotating the videos..."
+         T_FILE="Video"
+         E_TOOL="ffmpeg is needed to rotate videos, and it is not installed."
+         E_ERR="These files could not be rotated, and were left untouched:"
+         E_FMT="The format of these files does not store the rotation, and rotating them would mean re-encoding with quality loss. They were left untouched:" ;;
+esac
+
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+    zenity --error --title="$T_TITLE" --text="$E_TOOL"
+    exit 1
+}
+
+if [ $# -eq 0 ]; then
+    mapfile -t files < <(zenity --file-selection --multiple --separator=$'\n' --title="$T_PICK")
+else
+    files=("$@")
+fi
+[ ${#files[@]} -eq 0 ] && exit 0
+
+giro=$(zenity --list --radiolist --title="$T_TITLE" --text="$T_TEXT" \
+    --hide-header --column="" --column="$T_COL" \
+    TRUE "90º" FALSE "180º" FALSE "270º" \
+    --width=320 --height=340) || exit 0
+
+case "$giro" in
+    "90º")  cw=90 ;;
+    "180º") cw=180 ;;
+    "270º") cw=270 ;;
+    *)      exit 0 ;;
+esac
+
+# Grados antihorarios que el reproductor tiene que aplicar; sin marca, cero.
+rotacion_actual() {
+    local r
+    r=$(ffprobe -v error -select_streams v:0 -show_entries stream_side_data=rotation \
+        -of default=nw=1:nk=1 "$1" 2>/dev/null | head -1)
+    r=${r%%.*}
+    [[ "$r" =~ ^-?[0-9]+$ ]] || r=0
+    printf '%s' "$r"
+}
+
+normaliza() { printf '%s' $(( ($1 % 360 + 360) % 360 )); }
+
+errores=$(mktemp) sin_marca=$(mktemp)
+trap 'rm -f "$errores" "$sin_marca"' EXIT
+
+total=${#files[@]}
+n=0
+for f in "${files[@]}"; do
+    echo "# $T_FILE: $(basename "$f")"
+    if [ "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_type \
+            -of default=nw=1:nk=1 "$f" 2>/dev/null | head -1)" != "video" ]; then
+        basename "$f" >>"$errores"
+    else
+        # La marca no se suma: se sustituye entera, así que el giro pedido se
+        # cuenta desde la orientación que ya traiga el vídeo (y va al revés).
+        destino=$(normaliza $(( $(rotacion_actual "$f") - cw )))
+        # Se trabaja en un temporal junto al original —misma partición, así el
+        # relevo final es instantáneo— y con su misma extensión, que es lo que
+        # le dice a ffmpeg en qué contenedor tiene que escribir.
+        ext="${f##*/}"; ext="${ext##*.}"
+        tmp=$(mktemp "$(dirname "$f")/.gira-XXXXXX.$ext") || { basename "$f" >>"$errores"; continue; }
+        # Con «-map 0» se conservan todas las pistas; si alguna no cabe en el
+        # contenedor, se reintenta con las que ffmpeg elige por su cuenta.
+        if ffmpeg -nostdin -hide_banner -loglevel error -y -display_rotation "$destino" \
+                -i "$f" -map 0 -c copy "$tmp" 2>/dev/null ||
+           ffmpeg -nostdin -hide_banner -loglevel error -y -display_rotation "$destino" \
+                -i "$f" -c copy "$tmp" 2>/dev/null; then
+            # Los contenedores que no saben guardar la orientación (el AVI, por
+            # ejemplo) aceptan la copia y la pierden en silencio: se comprueba
+            # antes de tocar el original, que si no queda bien no se toca.
+            if [ "$(normaliza "$(rotacion_actual "$tmp")")" = "$destino" ]; then
+                chmod --reference="$f" "$tmp" 2>/dev/null
+                mv -f "$tmp" "$f" || { rm -f "$tmp"; basename "$f" >>"$errores"; }
+            else
+                rm -f "$tmp"
+                basename "$f" >>"$sin_marca"
+            fi
+        else
+            rm -f "$tmp"
+            basename "$f" >>"$errores"
+        fi
+    fi
+    n=$((n + 1))
+    echo $((100 * n / total))
+done | zenity --progress --auto-close --title="$T_TITLE" --text="$T_WORK" --width=350
+
+[ -s "$sin_marca" ] && zenity --warning --title="$T_TITLE" --text="$E_FMT\n\n$(cat "$sin_marca")" --width=420
+[ -s "$errores" ] && zenity --warning --title="$T_TITLE" --text="$E_ERR\n\n$(cat "$errores")" --width=420
+exit 0

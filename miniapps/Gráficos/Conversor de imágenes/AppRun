@@ -12,7 +12,6 @@ case $LANG in
          T_SAME="Estos archivos ya estaban en ese formato:"
          T_ERR="No se pudieron convertir estos archivos:"
          T_MERGE="Creando el PDF…"
-         T_PDFOK="PDF creado:"
          T_PDFERR="No se pudo crear el PDF." ;;
     gl*) T_TITLE="Conversor de imaxes"
          T_PICK="Seleccione as imaxes a converter"
@@ -22,7 +21,6 @@ case $LANG in
          T_SAME="Estes ficheiros xa estaban nese formato:"
          T_ERR="Non se puideron converter estes ficheiros:"
          T_MERGE="Creando o PDF…"
-         T_PDFOK="PDF creado:"
          T_PDFERR="Non se puido crear o PDF." ;;
     *)   T_TITLE="Image converter"
          T_PICK="Select the images to convert"
@@ -32,7 +30,6 @@ case $LANG in
          T_SAME="These files were already in that format:"
          T_ERR="These files could not be converted:"
          T_MERGE="Creating the PDF…"
-         T_PDFOK="PDF created:"
          T_PDFERR="The PDF could not be created." ;;
 esac
 
@@ -55,8 +52,27 @@ salida_libre() {
     printf '%s' "$out"
 }
 
-errores=$(mktemp) iguales=$(mktemp)
-trap 'rm -f "$errores" "$iguales"' EXIT
+errores=$(mktemp) iguales=$(mktemp) temporales=$(mktemp -d)
+trap 'rm -f "$errores" "$iguales"; rm -rf "$temporales"' EXIT
+
+dens=()
+densidad() {
+    # Los vectoriales no traen resolución propia y ImageMagick los rasteriza a
+    # 96 ppp, poco para imprimir; 150 ppp deja un A4 en 1240x1754 px. La unidad
+    # hay que decirla: por omisión los guarda en píxeles por centímetro.
+    dens=()
+    case ${1##*.} in
+        [Ss][Vv][Gg]|[Ss][Vv][Gg][Zz]|[Ee][Pp][Ss]|[Pp][Ss]|[Aa][Ii]|[Ee][Mm][Ff]|[Ww][Mm][Ff])
+            dens=(-density 150 -units PixelsPerInch) ;;
+    esac
+}
+
+rasterizar() {
+    # img2pdf solo admite mapas de bits, así que lo que rechace se convierte
+    # antes en un PNG temporal, sobre blanco por si traía transparencia.
+    densidad "$1"
+    magick "${dens[@]}" "$1" -background white -alpha remove -alpha off "$2" 2>/dev/null
+}
 
 avisos() {
     [ -s "$iguales" ] && zenity --info --title="$T_TITLE" --text="$T_SAME\n\n$(cat "$iguales")"
@@ -86,14 +102,20 @@ if [ "$ext" = "pdf" ]; then
     fusionar() {
         # img2pdf embebe las imágenes tal cual, sin recomprimir ni perder calidad.
         img2pdf --output "$out" "${entradas[@]}" 2>/dev/null && return 0
-        # Falla en bloque si rechaza alguna (p. ej. PNG con transparencia):
-        # se descarta solo esa y se fusionan las demás.
-        local buenas=()
+        # Falla en bloque si rechaza alguna (SVG, PNG con transparencia…):
+        # esas se rasterizan aparte y se fusiona todo de nuevo.
+        local buenas=() png i=0
         for f in "${entradas[@]}"; do
+            i=$((i + 1))
             if img2pdf --output /dev/null "$f" 2>/dev/null; then
                 buenas+=("$f")
             else
-                basename "$f" >>"$errores"
+                png="$temporales/$i.png"
+                if rasterizar "$f" "$png"; then
+                    buenas+=("$png")
+                else
+                    basename "$f" >>"$errores"
+                fi
             fi
         done
         [ ${#buenas[@]} -eq 0 ] && return 1
@@ -107,7 +129,6 @@ if [ "$ext" = "pdf" ]; then
                --title="$T_TITLE" --text="$T_MERGE" --width=350
     if wait "$pid"; then
         avisos
-        zenity --info --title="$T_TITLE" --text="$T_PDFOK\n\n$out"
     else
         rm -f "$out"
         avisos
@@ -126,7 +147,8 @@ for f in "${files[@]}"; do
         basename "$f" >>"$iguales"
     else
         out=$(salida_libre "$f" "$ext")
-        magick "$f" -quality 92 "$out" 2>/dev/null || { rm -f "$out"; basename "$f" >>"$errores"; }
+        densidad "$f"
+        magick "${dens[@]}" "$f" -quality 95 "$out" 2>/dev/null || { rm -f "$out"; basename "$f" >>"$errores"; }
     fi
     n=$((n + 1))
     echo $((100 * n / total))

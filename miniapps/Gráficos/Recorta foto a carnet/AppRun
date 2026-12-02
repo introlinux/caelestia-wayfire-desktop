@@ -66,7 +66,7 @@ modo=$(zenity --list --radiolist --title="$T_TITLE" --text="$T_MODE" \
     --column="" --column="$C_MODE" --column="$C_DESC" \
     TRUE "$A_AUTO" "$T_AUTO" \
     FALSE "$A_MAN" "$T_MAN" \
-    --width=620 --height=260) || exit 0
+    --width=620 --height=340) || exit 0
 [ -z "$modo" ] && exit 0
 
 if ! "$PY" -c 'import cv2, PIL, numpy, tkinter; cv2.CascadeClassifier' 2>/dev/null; then

@@ -71,4 +71,25 @@ if ! qpdf --empty --pages "${pdfs[@]}" -- "$salida" 2>"$tmp/qpdf.err"; then
     exit 1
 fi
 
+# El diálogo de impresión sólo ofrece vertical u horizontal, sin ajuste
+# automático: una página apaisada saldría cortada. Se giran 90º las que no
+# estén en vertical (el contenido queda de lado, como haría el ajuste
+# automático). pdfinfo da el tamaño del MediaBox y el giro por separado, así
+# que hay que combinarlos para saber cómo se ve realmente cada página.
+apaisadas=$(pdfinfo -f 1 -l 999999 "$salida" 2>/dev/null | awk '
+    /^Page +[0-9]+ size:/ { w[$2] = $4; h[$2] = $6; if ($2 > n) n = $2 }
+    /^Page +[0-9]+ rot:/  { r[$2] = $4 }
+    END {
+        for (p = 1; p <= n; p++) {
+            giro = (r[p] % 180 + 180) % 180
+            if ((giro == 0 && w[p] > h[p]) || (giro != 0 && h[p] > w[p]))
+                printf "%s%d", (s++ ? "," : ""), p
+        }
+    }')
+
+# Si el giro falla por lo que sea, se imprime el PDF tal cual.
+if [ -n "$apaisadas" ] && qpdf --rotate="+90:$apaisadas" "$salida" "$tmp/girado.pdf" 2>/dev/null; then
+    cat "$tmp/girado.pdf" >"$salida"
+fi
+
 exec papers "$salida"

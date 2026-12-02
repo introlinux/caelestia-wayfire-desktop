@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<AppInfo>
+  <Summary>
+    Rotates videos clockwise without any
+    quality loss, replacing the original
+    file: it only changes the orientation
+    mark, never the image.
+
+    Drag one or more videos onto the
+    icon, or launch it to pick them.
+  </Summary>
+  <Summary xml:lang="es">
+    Gira vídeos en sentido horario sin
+    perder calidad, sustituyendo el
+    archivo original: solo cambia la marca
+    de orientación, nunca la imagen.
+
+    Arrastre uno o varios vídeos sobre
+    el icono, o láncelo para elegirlos.
+  </Summary>
+  <Summary xml:lang="gl">
+    Xira vídeos en sentido horario sen
+    perder calidade, substituíndo o
+    ficheiro orixinal: só cambia a marca
+    de orientación, nunca a imaxe.
+
+    Arrastre un ou varios vídeos sobre
+    a icona, ou lánceo para escollelos.
+  </Summary>
+</AppInfo>

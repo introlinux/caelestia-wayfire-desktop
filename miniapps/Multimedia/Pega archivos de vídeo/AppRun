@@ -1,0 +1,222 @@
+#!/bin/bash
+# Une varios vídeos en uno solo sin recomprimir (demuxer concat de ffmpeg).
+# Solo funciona con vídeos del mismo formato; si no lo son, se avisa y no se
+# toca nada, porque igualarlos exigiría recodificar y perder calidad.
+set -u
+
+case $LANG in
+    es*) T_TITLE="Pega archivos de vídeo"
+         T_PICK="Seleccione los vídeos a unir (mínimo 2)"
+         T_ORDER="Se unirán en este orden:"
+         T_DEL="Borrar los originales al terminar (van a la papelera)"
+         T_TAG="unido"
+         T_DOING="Uniendo los vídeos..."
+         E_TOOL="Hace falta ffmpeg para unir vídeos, y no está instalado."
+         E_FEW="Se necesitan al menos dos archivos de vídeo."
+         E_NOVIDEO="Estos archivos no son vídeos:"
+         E_DIFF="Sin recomprimir solo se pueden unir vídeos del mismo formato. Estos no coinciden con «%s»:"
+         E_DIFF2="Conviértalos antes todos al mismo formato."
+         E_ERR="No se pudo crear el vídeo unido." ;;
+    gl*) T_TITLE="Pega ficheiros de vídeo"
+         T_PICK="Seleccione os vídeos a unir (mínimo 2)"
+         T_ORDER="Uniranse nesta orde:"
+         T_DEL="Borrar os orixinais ao rematar (van ao lixo)"
+         T_TAG="unido"
+         T_DOING="Unindo os vídeos..."
+         E_TOOL="Fai falta ffmpeg para unir vídeos, e non está instalado."
+         E_FEW="Precísanse polo menos dous ficheiros de vídeo."
+         E_NOVIDEO="Estes ficheiros non son vídeos:"
+         E_DIFF="Sen recomprimir só se poden unir vídeos do mesmo formato. Estes non coinciden con «%s»:"
+         E_DIFF2="Convértaos antes todos ao mesmo formato."
+         E_ERR="Non se puido crear o vídeo unido." ;;
+    *)   T_TITLE="Join video files"
+         T_PICK="Select the videos to join (at least 2)"
+         T_ORDER="They will be joined in this order:"
+         T_DEL="Delete the originals when finished (they go to the trash)"
+         T_TAG="merged"
+         T_DOING="Joining the videos..."
+         E_TOOL="ffmpeg is needed to join videos, and it is not installed."
+         E_FEW="At least two video files are needed."
+         E_NOVIDEO="These files are not videos:"
+         E_DIFF="Without re-encoding only videos in the same format can be joined. These do not match \"%s\":"
+         E_DIFF2="Convert them all to the same format first."
+         E_ERR="The joined video could not be created." ;;
+esac
+
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || {
+    zenity --error --title="$T_TITLE" --text="$E_TOOL"
+    exit 1
+}
+
+if [ $# -eq 0 ]; then
+    mapfile -t files < <(zenity --file-selection --multiple --separator=$'\n' --title="$T_PICK")
+else
+    files=("$@")
+fi
+[ ${#files[@]} -eq 0 ] && exit 0
+if [ ${#files[@]} -lt 2 ]; then
+    zenity --error --title="$T_TITLE" --text="$E_FEW"
+    exit 1
+fi
+
+# Los nombres de archivo entran en el marcado Pango de los diálogos.
+escapa() {
+    local s=$1
+    s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}
+    printf '%s' "$s"
+}
+
+# El orden manda al unir, y ni el gestor de archivos ni el dock prometen
+# ninguno: se ordena por nombre como lo haría una persona (vídeo2 < vídeo10) y
+# luego se enseña la lista, para que se vea antes de empezar.
+mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -V)
+
+# Rutas absolutas: el demuxer concat resuelve los nombres de su lista respecto
+# a la carpeta de la propia lista, que es un temporal, no la del vídeo.
+for i in "${!files[@]}"; do
+    [[ ${files[i]} = /* ]] || files[i]="$PWD/${files[i]}"
+done
+
+# La extensión es lo que le dice a ffmpeg en qué contenedor escribir; si el
+# nombre no la lleva, se pregunta al propio archivo.
+contenedor() {
+    local b="${1##*/}" e
+    if [[ $b == *.* ]]; then
+        e="${b##*.}"
+        printf '%s' "${e,,}"
+    else
+        ffprobe -v error -show_entries format=format_name -of csv=p=0 "$1" 2>/dev/null | cut -d, -f1
+    fi
+}
+
+# Lo que el demuxer concat necesita que coincida: contenedor, códecs y su
+# configuración. Si algo de esto cambia entre archivos, la copia directa daría
+# un vídeo roto (o mudo a partir del segundo trozo).
+huella() {
+    local f="$1" v a
+    v=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,pix_fmt \
+        -of csv=p=0 "$f" 2>/dev/null | head -1)
+    [ -z "$v" ] && return 1
+    a=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels \
+        -of csv=p=0 "$f" 2>/dev/null | head -1)
+    printf '%s|%s|%s' "$(contenedor "$f")" "$v" "${a:-sin-audio}"
+}
+
+sin_video=""
+distintos=""
+patron=""
+ref=""
+for f in "${files[@]}"; do
+    if ! h=$(huella "$f"); then
+        sin_video+="\n$(escapa "$(basename "$f")")"
+    elif [ -z "$patron" ]; then
+        patron="$h"
+        ref=$(basename "$f")
+    elif [ "$h" != "$patron" ]; then
+        distintos+="\n$(escapa "$(basename "$f")")"
+    fi
+done
+
+if [ -n "$sin_video" ]; then
+    zenity --error --title="$T_TITLE" --text="$E_NOVIDEO\n$sin_video" --width=420
+    exit 1
+fi
+if [ -n "$distintos" ]; then
+    msg=$(printf "$E_DIFF" "$(escapa "$ref")")
+    zenity --error --title="$T_TITLE" --text="$msg\n$distintos\n\n$E_DIFF2" --width=460
+    exit 1
+fi
+
+lista=""
+n=0
+for f in "${files[@]}"; do
+    n=$((n + 1))
+    lista+="\n<tt>$n.</tt> $(escapa "$(basename "$f")")"
+done
+
+# yad y no zenity: el «--checklist» de zenity deja el botón de aceptar apagado
+# hasta que se marca la casilla, y aquí marcarla tiene que ser optativo.
+datos=$(yad --form --title="$T_TITLE" --center --borders=12 --width=460 \
+    --text="<b>$T_ORDER</b>\n$lista\n" \
+    --field="$T_DEL:CHK" FALSE) || exit 0
+borrar=$(printf '%s' "$datos" | cut -d'|' -f1)
+
+dir=$(dirname "${files[0]}")
+base="${files[0]##*/}"
+ext=$(contenedor "${files[0]}")
+ext=${ext:-mkv}
+if [[ $base == *.* ]]; then nombre="${base%.*}"; else nombre="$base"; fi
+# Los permisos del primer vídeo, a quien sustituye el resultado, se apuntan
+# ahora: si se van a borrar los originales, luego ya no habrá a quién copiarlos.
+modo=$(stat -c %a "${files[0]}" 2>/dev/null)
+
+# Nombre libre, para no pisar nunca nada que ya esté en la carpeta.
+libre() {
+    local out="$1.$2" n=1
+    while [ -e "$out" ]; do out="$1-$n.$2"; n=$((n + 1)); done
+    printf '%s' "$out"
+}
+
+tmp=$(mktemp -d)
+salida=""
+trap 'rm -rf "$tmp"; [ -n "$salida" ] && rm -f "$salida"' EXIT
+
+# Lista para el demuxer concat (las comillas simples del nombre se escapan).
+for f in "${files[@]}"; do
+    printf "file '%s'\n" "${f//\'/\'\\\'\'}" >>"$tmp/lista.txt"
+done
+
+# Se une sobre un temporal en la carpeta de los vídeos: misma partición, así el
+# relevo final es instantáneo, y hasta que no esté comprobado no hay nada en la
+# carpeta con nombre de resultado.
+salida=$(mktemp "$dir/.pega-XXXXXX.$ext") || {
+    zenity --error --title="$T_TITLE" --text="$E_ERR"
+    exit 1
+}
+
+(
+    ffmpeg -nostdin -hide_banner -loglevel error -y \
+        -f concat -safe 0 -i "$tmp/lista.txt" -c copy "$salida" 2>"$tmp/err"
+    echo 100
+) | zenity --progress --pulsate --auto-close --no-cancel \
+    --title="$T_TITLE" --text="$T_DOING" --width=350
+
+# El resultado tiene que durar lo que suman las partes: un concat que se corta
+# a la primera pieza acaba «bien» y deja un vídeo incompleto, y con los
+# originales de por medio eso no se puede pasar por alto.
+suma=0
+for f in "${files[@]}"; do
+    d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
+    [[ $d =~ ^[0-9.]+$ ]] || d=0
+    suma=$(awk -v a="$suma" -v b="$d" 'BEGIN{printf "%.3f", a + b}')
+done
+final=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$salida" 2>/dev/null)
+[[ $final =~ ^[0-9.]+$ ]] || final=0
+
+if [ ! -s "$salida" ] || awk -v f="$final" -v s="$suma" 'BEGIN{exit !(f < s * 0.9)}'; then
+    zenity --error --title="$T_TITLE" --text="$E_ERR\n\n$(head -n5 "$tmp/err" 2>/dev/null)" --width=460
+    exit 1
+fi
+
+# Con el vídeo unido ya comprobado se puede tocar lo demás: primero los
+# originales a la papelera —si «gio» no puede con la unidad, se borran— y así
+# queda libre el nombre del primero, que es el que hereda el resultado.
+if [ "$borrar" = "TRUE" ]; then
+    for f in "${files[@]}"; do
+        gio trash -- "$f" 2>/dev/null || rm -f "$f"
+    done
+    destino=$(libre "$dir/$nombre" "$ext")
+else
+    destino=$(libre "$dir/${nombre}_$T_TAG" "$ext")
+fi
+
+# El temporal nace con permisos de solo lectura para su dueño (mktemp), así que
+# se le ponen los que tenía el primer vídeo.
+chmod "${modo:-644}" "$salida" 2>/dev/null
+if mv -f "$salida" "$destino"; then
+    salida=""
+else
+    zenity --error --title="$T_TITLE" --text="$E_ERR"
+    exit 1
+fi
+exit 0

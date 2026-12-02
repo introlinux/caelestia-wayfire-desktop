@@ -1,0 +1,235 @@
+#!/bin/bash
+# Recorta un intervalo de un vídeo sin recodificar (ffmpeg -c copy).
+# El intervalo se escribe en un solo renglón: «00:05 a 01:23».
+set -u
+
+case $LANG in
+    es*) T_TITLE="Cortador de vídeo"
+         T_PICK="Seleccione el vídeo a cortar"
+         T_DUR="Duración"
+         T_ASK="Escriba el intervalo que quiere conservar:"
+         T_EX1="del segundo 5 al minuto 1:23"
+         T_EX2="lo mismo, en inglés"
+         T_EX3="desde el principio hasta 1:23"
+         T_HOURS="También admite horas: <tt>1:02:03 a 1:05:00</tt>"
+         T_WORK="Cortando"
+         E_PARSE="No se entiende el intervalo. Escriba algo como «00:05 a 01:23» o «01:23»."
+         E_ORDER="El final tiene que ir después del inicio."
+         E_START="El inicio queda fuera del vídeo."
+         E_CUT="No se pudo cortar el vídeo."
+         E_NOWRITE="No se puede escribir en la carpeta del vídeo. Puede que la unidad esté protegida contra escritura, llena o dando errores."
+         E_NOVIDEO="El archivo no parece ser un vídeo:" ;;
+    gl*) T_TITLE="Cortador de vídeo"
+         T_PICK="Seleccione o vídeo a cortar"
+         T_DUR="Duración"
+         T_ASK="Escriba o intervalo que quere conservar:"
+         T_EX1="do segundo 5 ao minuto 1:23"
+         T_EX2="o mesmo, en inglés"
+         T_EX3="desde o principio ata 1:23"
+         T_HOURS="Tamén admite horas: <tt>1:02:03 a 1:05:00</tt>"
+         T_WORK="Cortando"
+         E_PARSE="Non se entende o intervalo. Escriba algo como «00:05 a 01:23» ou «01:23»."
+         E_ORDER="A fin ten que ir despois do inicio."
+         E_START="O inicio queda fóra do vídeo."
+         E_CUT="Non se puido cortar o vídeo."
+         E_NOWRITE="Non se pode escribir no cartafol do vídeo. Pode que a unidade estea protexida contra escritura, chea ou dando erros."
+         E_NOVIDEO="O ficheiro non semella ser un vídeo:" ;;
+    *)   T_TITLE="Video cutter"
+         T_PICK="Select the video to cut"
+         T_DUR="Duration"
+         T_ASK="Type the interval you want to keep:"
+         T_EX1="from second 5 to minute 1:23"
+         T_EX2="the same, in Spanish"
+         T_EX3="from the beginning up to 1:23"
+         T_HOURS="Hours are accepted too: <tt>1:02:03 to 1:05:00</tt>"
+         T_WORK="Cutting"
+         E_PARSE="The interval is not understood. Type something like \"00:05 to 01:23\" or \"01:23\"."
+         E_ORDER="The end must come after the start."
+         E_START="The start is beyond the end of the video."
+         E_CUT="The video could not be cut."
+         E_NOWRITE="The video's folder cannot be written to. The drive may be write-protected, full, or failing."
+         E_NOVIDEO="The file does not look like a video:" ;;
+esac
+
+# Con vídeos soltados se usan esos; sin ellos, se pide uno.
+if [ $# -eq 0 ]; then
+    f=$(zenity --file-selection --title="$T_PICK") || exit 0
+    set -- "$f"
+fi
+
+# Los nombres de archivo entran en el marcado Pango de los diálogos.
+escapa() {
+    local s=$1
+    s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}
+    printf '%s' "$s"
+}
+
+# «1:02:03.5», «01:23», «90» → segundos con decimales. Falla si no es un tiempo.
+a_segundos() {
+    local t=$1 p total=0
+    local IFS=':'
+    local -a partes
+    read -ra partes <<<"$t"
+    [ ${#partes[@]} -gt 3 ] && return 1
+    for p in "${partes[@]}"; do
+        [[ $p =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
+        total=$(awk -v a="$total" -v b="$p" 'BEGIN{printf "%.3f", a * 60 + b}')
+    done
+    printf '%s' "$total"
+}
+
+# segundos → mm:ss (o h:mm:ss si pasa de la hora), para el nombre del archivo
+etiqueta() {
+    local s=${1%.*}
+    if [ "$s" -ge 3600 ]; then printf '%d:%02d:%02d' $((s / 3600)) $((s % 3600 / 60)) $((s % 60))
+    else printf '%02d:%02d' $((s / 60)) $((s % 60)); fi
+}
+
+# Una unidad protegida, llena o averiada da el mismo síntoma que un error de
+# ffmpeg, así que se distingue probando a escribir de verdad en la carpeta: un
+# disco que falla puede dejar crear el archivo y reventar al escribir en él.
+puede_escribir() {
+    local p="$1/.cortador-prueba-$$"
+    # La agrupación es necesaria: sin ella bash anuncia por su cuenta el fallo
+    # de la redirección antes de que «2>/dev/null» llegue a taparlo.
+    if { printf 'x' >"$p"; } 2>/dev/null && touch "$p" 2>/dev/null && [ -s "$p" ]; then
+        rm -f "$p"; return 0
+    fi
+    rm -f "$p" 2>/dev/null
+    return 1
+}
+
+# Nunca se machaca un archivo que ya exista: nombre-1.mp4, nombre-2.mp4…
+salida_libre() {
+    local base="${1%.*}" ext="${1##*.}" out="$1" n=0
+    while [ -e "$out" ]; do n=$((n + 1)); out="$base-$n.$ext"; done
+    printf '%s' "$out"
+}
+
+# -ss delante de -i busca por fotogramas clave: es instantáneo aun en archivos
+# grandes. -avoid_negative_ts arregla las marcas de tiempo del trozo, que si no
+# arrancan en negativo en MP4. Se intenta primero conservar todas las pistas; si
+# el contenedor tiene alguna que no admite copiarse (los telemétricos de las
+# cámaras deportivas, por ejemplo), se repite con el vídeo y el audio a secas.
+corta() {
+    local ent=$1 sal=$2 desde=$3 largo=$4
+    ffmpeg -nostdin -hide_banner -loglevel error \
+        -ss "$desde" -i "$ent" -t "$largo" \
+        -map 0 -ignore_unknown -c copy -avoid_negative_ts make_zero \
+        "$sal" </dev/null 2>/dev/null && [ -s "$sal" ] && return 0
+    rm -f "$sal"
+    ffmpeg -nostdin -hide_banner -loglevel error \
+        -ss "$desde" -i "$ent" -t "$largo" \
+        -map 0:v:0 -map '0:a?' -c copy -avoid_negative_ts make_zero \
+        "$sal" </dev/null 2>/dev/null && [ -s "$sal" ]
+}
+
+rc=$(mktemp)
+trap 'rm -f "$rc"' EXIT
+
+for f in "$@"; do
+    # Sin flujo de vídeo no hay nada que cortar (evita audios sueltos e imágenes).
+    vcodec=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$f" 2>/dev/null)
+    dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null)
+    if [ -z "$vcodec" ] || [ -z "$dur" ] || [ "$dur" = "N/A" ]; then
+        zenity --warning --title="$T_TITLE" --text="$E_NOVIDEO\n$(escapa "$(basename "$f")")"
+        continue
+    fi
+
+    total=$(etiqueta "$dur")
+    texto="<b>$(escapa "$(basename "$f")")</b>   ($T_DUR: $total)
+
+$T_ASK
+
+    <tt>00:05 a 01:23 </tt> — $T_EX1
+    <tt>00:05 to 01:23</tt> — $T_EX2
+    <tt>01:23         </tt> — $T_EX3
+
+$T_HOURS"
+
+    respuesta=""
+    aviso=""
+    listo=0
+    while :; do
+        # Se limpian en cada vuelta: si no, unos tiempos rechazados podrían
+        # sobrevivir hasta después de que el usuario cancele.
+        s_ini=""; s_fin=""
+        # yad y no «zenity --entry» porque este último no interpreta el marcado
+        # Pango y enseñaría las etiquetas <b> y <tt> tal cual.
+        respuesta=$(yad --entry --title="$T_TITLE" \
+            --text="$texto${aviso:+
+
+<b>$aviso</b>}" \
+            --entry-text="$respuesta" --width=520 --borders=12 --center) || break
+
+        # Se normaliza a minúsculas y con espacios sencillos antes de reconocerlo.
+        s=$(printf '%s' "$respuesta" | tr 'A-Z' 'a-z' | tr -s '[:space:]' ' ')
+        s=${s# }; s=${s% }
+
+        ini="" ; fin=""
+        # Separadores admitidos: los de los tres idiomas y el guion, que es como
+        # se escriben los intervalos de toda la vida.
+        if [[ $s =~ ^([0-9.:]+)[[:space:]]*(a|to|hasta|ata|até|until|-|–|—)[[:space:]]*([0-9.:]+)$ ]]; then
+            ini=${BASH_REMATCH[1]}; fin=${BASH_REMATCH[3]}
+        elif [[ $s =~ ^([0-9.:]+)$ ]]; then
+            # Sin «a» ni «to» se corta desde el principio.
+            ini="0"; fin=${BASH_REMATCH[1]}
+        else
+            aviso="$E_PARSE"; continue
+        fi
+
+        s_ini=$(a_segundos "$ini") && s_fin=$(a_segundos "$fin") || { aviso="$E_PARSE"; continue; }
+
+        if awk -v a="$s_ini" -v d="$dur" 'BEGIN{exit !(a >= d)}'; then
+            aviso="$E_START"; continue
+        fi
+        if awk -v a="$s_ini" -v b="$s_fin" 'BEGIN{exit !(b <= a)}'; then
+            aviso="$E_ORDER"; continue
+        fi
+        # Un final más allá del vídeo se recorta a la duración real, para que el
+        # nombre del archivo no prometa un tiempo que no está dentro.
+        awk -v b="$s_fin" -v d="$dur" 'BEGIN{exit !(b > d)}' && s_fin=$dur
+
+        listo=1
+        break
+    done
+    [ "$listo" -eq 1 ] || continue
+
+    dir=$(dirname "$f")
+    # Los tiempos van con punto y no con dos puntos: estos son legales en ext4
+    # pero no en FAT ni exFAT, y el recorte acabaría dando guerra en cuanto se
+    # copiase a una memoria USB.
+    e_ini=$(etiqueta "$s_ini"); e_fin=$(etiqueta "$s_fin")
+    sufijo="_${e_ini//:/.}_${e_fin//:/.}"
+    base=$(basename "$f")
+    # Sin extensión en el nombre, ffmpeg no sabría qué contenedor escribir: se
+    # toma el del propio original.
+    if [[ $base == *.* ]]; then
+        nombre="${base%.*}"; ext="${base##*.}"
+    else
+        nombre="$base"
+        ext=$(ffprobe -v error -show_entries format=format_name -of csv=p=0 "$f" 2>/dev/null | cut -d, -f1)
+        ext=${ext:-mkv}
+    fi
+    out=$(salida_libre "$dir/$nombre$sufijo.$ext")
+
+    largo=$(awk -v a="$s_ini" -v b="$s_fin" 'BEGIN{printf "%.3f", b - a}')
+    : >"$rc"
+    (
+        corta "$f" "$out" "$s_ini" "$largo" || echo 1 >"$rc"
+        echo 100
+    ) | zenity --progress --pulsate --auto-close --no-cancel \
+        --title="$T_TITLE" --width=380 \
+        --text="$T_WORK: $(escapa "$(basename "$f")")"
+
+    if [ -s "$rc" ] || [ ! -s "$out" ]; then
+        rm -f "$out"
+        if puede_escribir "$dir"; then
+            zenity --error --title="$T_TITLE" --text="$E_CUT\n$(escapa "$(basename "$f")")"
+        else
+            zenity --error --title="$T_TITLE" --text="$E_NOWRITE\n\n$(escapa "$dir")"
+        fi
+    fi
+done
+
+exit 0

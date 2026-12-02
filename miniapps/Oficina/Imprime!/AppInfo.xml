@@ -4,7 +4,8 @@
     Converts a batch of documents to PDF,
     joins them into a single file and
     opens it in the viewer ready to print
-    (Ctrl+P).
+    (Ctrl+P). Landscape pages are turned
+    upright so none gets cut off.
 
     Drag the documents onto the icon,
     or launch it to pick them.
@@ -13,7 +14,9 @@
     Convierte un lote de documentos a PDF,
     los une en un solo archivo y lo abre
     en el visor listo para imprimir
-    (Ctrl+P).
+    (Ctrl+P). Las páginas apaisadas se
+    ponen en vertical para que no se
+    corte ninguna.
 
     Arrastre los documentos sobre el
     icono, o láncelo para elegirlos.
@@ -22,6 +25,9 @@
     Converte un lote de documentos a PDF,
     úneos nun só ficheiro e ábreo no
     visor listo para imprimir (Ctrl+P).
+    As páxinas apaisadas ponse en
+    vertical para que non se corte
+    ningunha.
 
     Arrastre os documentos sobre a
     icona, ou lánceo para escollelos.
