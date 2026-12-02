@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<AppInfo>
+  <Summary>
+    Crops portraits to ID photo proportions without resizing: whole head
+    and as much body as fits. Copies go to an «ID photo» subfolder.
+
+    Drag photos or folders onto the icon, then pick Automatic or Manual.
+  </Summary>
+  <Summary xml:lang="es">
+    Recorta retratos a tamaño carnet sin redimensionarlos: cabeza entera
+    y el cuerpo que quepa. Las copias van a una subcarpeta «Carnet».
+
+    Arrastre fotos o carpetas sobre el icono y elija Automático o Manual.
+  </Summary>
+  <Summary xml:lang="gl">
+    Recorta retratos a tamaño carné sen redimensionalos: cabeza enteira
+    e o corpo que caiba. As copias van a un subcartafol «Carné».
+
+    Arrastre fotos ou cartafoles sobre a icona e escolla Automático ou Manual.
+  </Summary>
+</AppInfo>

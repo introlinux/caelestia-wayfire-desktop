@@ -1,0 +1,109 @@
+#!/bin/bash
+# Recorta fotos de personas a proporción carnet (26x32 mm) sin redimensionarlas:
+# cabeza entera y el cuerpo que quepa. Detecta la cara con OpenCV (carnet.py).
+set -u
+
+case $LANG in
+    es*) T_TITLE="Recorta foto a carnet"
+         T_PICK="Seleccione las fotos a recortar"
+         T_MODE="¿Cómo quiere recortar las fotos?\nLos recortes se guardan en una subcarpeta «Carnet» junto a cada foto."
+         C_MODE="Modo"
+         C_DESC="Qué hace"
+         A_AUTO="Automático"
+         A_MAN="Manual"
+         T_AUTO="Detecta la cara y recorta todas las fotos sin preguntar"
+         T_MAN="Muestra cada foto con el recorte propuesto para ajustarlo a mano"
+         T_SETUP="Preparando la aplicación por primera vez (se descargan unos 60 MB)..."
+         T_FILE="Foto"
+         E_SETUP="No se pudieron instalar los componentes necesarios. Compruebe la conexión a Internet e inténtelo de nuevo."
+         E_NONE="No hay fotos entre lo que ha elegido."
+         E_FAIL="Estas fotos no se han recortado (pruebe con el modo Manual):" ;;
+    gl*) T_TITLE="Recorta foto a carné"
+         T_PICK="Seleccione as fotos a recortar"
+         T_MODE="Como quere recortar as fotos?\nOs recortes gárdanse nun subcartafol «Carné» xunto a cada foto."
+         C_MODE="Modo"
+         C_DESC="Que fai"
+         A_AUTO="Automático"
+         A_MAN="Manual"
+         T_AUTO="Detecta a cara e recorta todas as fotos sen preguntar"
+         T_MAN="Amosa cada foto co recorte proposto para axustalo a man"
+         T_SETUP="Preparando a aplicación por primeira vez (descárganse uns 60 MB)..."
+         T_FILE="Foto"
+         E_SETUP="Non se puideron instalar os compoñentes necesarios. Comprobe a conexión a Internet e ténteo de novo."
+         E_NONE="Non hai fotos no que escolleu."
+         E_FAIL="Estas fotos non se recortaron (probe co modo Manual):" ;;
+    *)   T_TITLE="Crop to ID photo"
+         T_PICK="Select the photos to crop"
+         T_MODE="How do you want to crop the photos?\nCrops are saved in an «ID photo» subfolder next to each photo."
+         C_MODE="Mode"
+         C_DESC="What it does"
+         A_AUTO="Automatic"
+         A_MAN="Manual"
+         T_AUTO="Finds the face and crops every photo without asking"
+         T_MAN="Shows each photo with the proposed crop so you can adjust it"
+         T_SETUP="Setting up the application for the first time (about 60 MB download)..."
+         T_FILE="Photo"
+         E_SETUP="The required components could not be installed. Check the Internet connection and try again."
+         E_NONE="There are no photos in what you chose."
+         E_FAIL="These photos were not cropped (try Manual mode):" ;;
+esac
+
+DIR=$(dirname "$(readlink -f "$0")")
+# El entorno de Python va oculto dentro de la MiniApp para que todo viva en su
+# carpeta; si falta o se rompe (p. ej. tras actualizar Python), se rehace solo.
+VENV="$DIR/.venv"
+PY="$VENV/bin/python"
+
+if [ $# -eq 0 ]; then
+    mapfile -t files < <(zenity --file-selection --multiple --separator=$'\n' --title="$T_PICK" \
+        --file-filter="Fotos | *.jpg *.JPG *.jpeg *.JPEG *.png *.PNG *.webp *.bmp *.tif *.tiff")
+else
+    files=("$@")
+fi
+[ ${#files[@]} -eq 0 ] && exit 0
+
+modo=$(zenity --list --radiolist --title="$T_TITLE" --text="$T_MODE" \
+    --column="" --column="$C_MODE" --column="$C_DESC" \
+    TRUE "$A_AUTO" "$T_AUTO" \
+    FALSE "$A_MAN" "$T_MAN" \
+    --width=620 --height=260) || exit 0
+[ -z "$modo" ] && exit 0
+
+if ! "$PY" -c 'import cv2, PIL, numpy, tkinter; cv2.CascadeClassifier' 2>/dev/null; then
+    log=$(mktemp)
+    # OpenCV 5 ya no trae los clasificadores de caras clásicos: se fija la serie 4.
+    (
+        {
+            rm -rf "$VENV"
+            python3 -m venv "$VENV" &&
+                "$PY" -m pip install -q --disable-pip-version-check \
+                    "opencv-python-headless<5" pillow numpy
+        } >"$log" 2>&1
+        echo 100
+    ) | zenity --progress --pulsate --auto-close --no-cancel \
+        --title="$T_TITLE" --text="$T_SETUP" --width=420
+    if ! "$PY" -c 'import cv2; cv2.CascadeClassifier' 2>/dev/null; then
+        zenity --error --title="$T_TITLE" --text="$E_SETUP\n\n$(tail -n3 "$log")"
+        rm -f "$log"
+        exit 1
+    fi
+    rm -f "$log"
+fi
+
+if [ "$("$PY" "$DIR/carnet.py" contar "${files[@]}")" = 0 ]; then
+    zenity --error --title="$T_TITLE" --text="$E_NONE"
+    exit 1
+fi
+
+if [ "$modo" = "$A_MAN" ]; then
+    exec "$PY" "$DIR/carnet.py" manual "${files[@]}"
+fi
+
+errores=$(mktemp)
+trap 'rm -f "$errores"' EXIT
+"$PY" "$DIR/carnet.py" auto "$errores" "${files[@]}" 2>/dev/null |
+    sed -u "s/^# /# $T_FILE: /" |
+    zenity --progress --auto-close --title="$T_TITLE" --width=400
+
+[ -s "$errores" ] && zenity --warning --title="$T_TITLE" --text="$E_FAIL\n\n$(cat "$errores")"
+exit 0

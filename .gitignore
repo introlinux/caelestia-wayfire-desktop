@@ -3,3 +3,5 @@ shell/build*/
 *.log
 wayfire-shift-switcher/build/
 __pycache__/
+# Entornos de Python de las MiniApps: se recrean solos en el primer uso
+.venv/
